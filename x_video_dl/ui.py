@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import json
 from typing import List
 
 from textual.app import App, ComposeResult
@@ -42,7 +43,16 @@ class XVideoDownloaderApp(App):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.query_one("#dest_input", Input).value = os.getcwd()
+        # Prefill destination from config if available; otherwise use CWD
+        try:
+            cfg = _load_config()
+            last_dest = cfg.get("last_destination") if isinstance(cfg, dict) else None
+            if isinstance(last_dest, str) and last_dest.strip():
+                self.query_one("#dest_input", Input).value = last_dest
+            else:
+                self.query_one("#dest_input", Input).value = os.getcwd()
+        except Exception:
+            self.query_one("#dest_input", Input).value = os.getcwd()
         # Initialize progress bar
         try:
             pb = self.query_one("#progress", ProgressBar)
@@ -136,6 +146,15 @@ class XVideoDownloaderApp(App):
             except Exception as e:
                 log.write(f"[red]Cannot create destination directory: {e}")
                 return
+        # Save last destination to config (best-effort)
+        try:
+            cfg = _load_config()
+            if not isinstance(cfg, dict):
+                cfg = {}
+            cfg["last_destination"] = dest
+            _save_config(cfg)
+        except Exception:
+            pass
 
         btns = self.query("#btn_info, #btn_download").nodes
         for b in btns:
@@ -203,3 +222,44 @@ class XVideoDownloaderApp(App):
 def run():
     app = XVideoDownloaderApp()
     app.run()
+
+
+# --- Config helpers appended ---
+
+def _get_config_path() -> str:
+    """Return the path to the JSON config file for this app."""
+    # Determine platform-appropriate base config directory
+    base: str | None = None
+    if os.name == "nt":
+        base = os.getenv("APPDATA")
+    else:
+        base = os.getenv("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    if not base:
+        base = os.path.expanduser("~/.config")
+    app_dir = os.path.join(base, "TwitterVideoDL")
+    return os.path.join(app_dir, "config.json")
+
+
+def _load_config() -> dict:
+    """Load config JSON; return empty dict on error or missing file."""
+    path = _get_config_path()
+    try:
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+    except Exception:
+        pass
+    return {}
+
+
+def _save_config(cfg: dict) -> None:
+    """Write config JSON; ignore errors silently."""
+    try:
+        path = _get_config_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2)
+    except Exception:
+        pass
